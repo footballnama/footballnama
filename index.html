@@ -58,4 +58,190 @@ footer.site{border-top:1px solid var(--line);padding:22px 0;color:var(--muted);f
 </div>
 </main>
 <footer class="site"><div class="wrap">© فوتبال‌نما — نسخهٔ اولیهٔ نمایشی</div></footer>
+  
+<style>
+#fn-admin{background:#17263d;padding:20px;border-radius:16px;margin:25px 0;border:1px solid #32d296}
+#fn-admin input,#fn-admin textarea,#fn-admin select{display:block;width:100%;padding:12px;margin:10px 0;border-radius:8px;border:1px solid #456;background:#0b1220;color:white;font:inherit}
+#fn-admin button{background:#32d296;color:#071820;border:0;padding:11px 20px;border-radius:8px;font-weight:bold;margin:5px;cursor:pointer}
+#fn-status{color:#32d296}
+#fn-live-news article{background:#17263d;padding:16px;margin:12px 0;border-radius:12px}
+</style>
+
+<section class="wrap" id="fn-admin">
+  <h2>پنل مدیریت فوتبال‌نما</h2>
+  <p>ورود مدیر و خبرنگار</p>
+  <input id="fn-email" type="email" placeholder="ایمیل حساب">
+  <input id="fn-password" type="password" placeholder="رمز عبور">
+  <button id="fn-login">ورود</button>
+  <button id="fn-logout" hidden>خروج</button>
+  <p id="fn-status">برای ورود، اطلاعات حساب را وارد کنید.</p>
+
+  <form id="fn-publish" hidden>
+    <h3>انتشار خبر جدید</h3>
+    <input id="fn-title" placeholder="عنوان خبر" required>
+    <select id="fn-category">
+      <option>فوتبال ایران</option>
+      <option>لیگ برتر انگلیس</option>
+      <option>لالیگا</option>
+      <option>سری آ ایتالیا</option>
+      <option>بوندس‌لیگا</option>
+      <option>لیگ قهرمانان اروپا</option>
+      <option>لیگ قهرمانان آسیا</option>
+      <option>فوتبال آسیا</option>
+      <option>نقل‌وانتقالات</option>
+    </select>
+    <textarea id="fn-content" rows="6" placeholder="متن کامل خبر" required></textarea>
+    <input id="fn-image" type="url" placeholder="لینک تصویر (اختیاری)">
+    <button type="submit">انتشار خبر</button>
+  </form>
+</section>
+
+<section class="wrap" id="fn-live-news">
+  <h2>خبرهای منتشرشده</h2>
+  <p>در حال دریافت خبرها...</p>
+</section>
+
+<script type="module">
+import { createClient } from
+'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+
+const db = createClient(
+  'https://uwlvhxqdqfrljejbzdho.supabase.co',
+  'sb_publishable_Kmmtx6_0bBrCDlu-Px8jrg_yHeL8MKN'
+);
+
+const $ = id => document.getElementById(id);
+let currentUser = null;
+
+function status(message) {
+  $('fn-status').textContent = message;
+}
+
+async function loadNews() {
+  const area = $('fn-live-news');
+  const { data, error } = await db
+    .from('news')
+    .select('*')
+    .order('created_at', { ascending: false });
+
+  if (error) {
+    area.textContent = 'دریافت خبرها ناموفق بود: ' + error.message;
+    return;
+  }
+
+  area.replaceChildren();
+  const heading = document.createElement('h2');
+  heading.textContent = 'خبرهای منتشرشده';
+  area.append(heading);
+
+  if (!data.length) {
+    area.append('هنوز خبری منتشر نشده است.');
+    return;
+  }
+
+  data.forEach(news => {
+    const card = document.createElement('article');
+    const category = document.createElement('strong');
+    category.textContent = news.category;
+
+    const title = document.createElement('h3');
+    title.textContent = news.title;
+
+    const content = document.createElement('p');
+    content.textContent = news.content;
+
+    card.append(category, title, content);
+
+    if (news.image_url) {
+      const img = document.createElement('img');
+      img.src = news.image_url;
+      img.alt = news.title;
+      img.style.maxWidth = '100%';
+      card.append(img);
+    }
+
+    area.append(card);
+  });
+}
+
+async function checkUser() {
+  const { data } = await db.auth.getSession();
+  currentUser = data.session?.user || null;
+
+  $('fn-logout').hidden = !currentUser;
+  $('fn-publish').hidden = true;
+
+  if (!currentUser) {
+    status('وارد حساب نشده‌اید.');
+    return;
+  }
+
+  const { data: profile, error } = await db
+    .from('profiles')
+    .select('role')
+    .eq('id', currentUser.id)
+    .single();
+
+  if (error || !profile ||
+      !['admin', 'reporter'].includes(profile.role)) {
+    status('نقش حساب پیدا نشد یا اجازه انتشار ندارید.');
+    return;
+  }
+
+  $('fn-publish').hidden = false;
+  status(profile.role === 'admin'
+    ? 'با حساب مدیر وارد شدید.'
+    : 'با حساب خبرنگار وارد شدید.');
+}
+
+$('fn-login').addEventListener('click', async () => {
+  const { error } = await db.auth.signInWithPassword({
+    email: $('fn-email').value.trim(),
+    password: $('fn-password').value
+  });
+
+  if (error) {
+    status('خطا در ورود: ' + error.message);
+    return;
+  }
+
+  await checkUser();
+});
+
+$('fn-logout').addEventListener('click', async () => {
+  await db.auth.signOut();
+  await checkUser();
+});
+
+$('fn-publish').addEventListener('submit', async event => {
+  event.preventDefault();
+
+  if (!currentUser) return;
+
+  const { error } = await db.from('news').insert({
+    title: $('fn-title').value.trim(),
+    category: $('fn-category').value,
+    content: $('fn-content').value.trim(),
+    image_url: $('fn-image').value.trim() || null,
+    author: currentUser.id
+  });
+
+  if (error) {
+    status('خبر منتشر نشد: ' + error.message);
+    return;
+  }
+
+  status('خبر با موفقیت منتشر شد.');
+  $('fn-publish').reset();
+  await loadNews();
+});
+
+await checkUser();
+await loadNews();
+
+db.auth.onAuthStateChange(() => {
+  checkUser();
+});
+</script>
+
 </body></html>
